@@ -338,14 +338,21 @@ export async function createCommit(
       },
     )
   } catch (error) {
-    // rejections due to concurrent changes are detected by the branch having moved instead of by GitLab's status codes
-    // and error messages, which do not tell them apart from other rejections
-    await assertBranchHasNotMovedAfterRejection(
-      gitRepositoryOptions,
-      axiosInstance,
-      commitDraft,
-      error,
-    )
+    // GitLab rejects commits with status 400, which is mapped to BAD_REQUEST; rejections due to concurrent changes are
+    // detected by the branch having moved instead of by GitLab's error messages, which are not part of its API
+    // contract. Other failures, e.g. timeouts or server errors, are not checked, as the commit may have been created
+    // and the moved branch would then be reported as CONFLICT, leading callers to commit again.
+    if (
+      error instanceof GitAdapterError &&
+      error.code === ErrorCode.BAD_REQUEST
+    ) {
+      await assertBranchHasNotMovedAfterRejection(
+        gitRepositoryOptions,
+        axiosInstance,
+        commitDraft,
+        error,
+      )
+    }
     throw error
   }
 
@@ -358,7 +365,7 @@ async function assertBranchHasNotMovedAfterRejection(
   gitRepositoryOptions: GitLabRepositoryOptions,
   axiosInstance: AxiosInstance,
   commitDraft: CommitDraft,
-  rejection: unknown,
+  rejection: GitAdapterError,
 ): Promise<void> {
   try {
     await assertBranchHasNotMoved(
@@ -370,7 +377,7 @@ async function assertBranchHasNotMovedAfterRejection(
     if (error instanceof GitAdapterError && error.code === ErrorCode.CONFLICT) {
       throw new GitAdapterError(
         ErrorCode.CONFLICT,
-        `${error.message}; GitLab rejected the commit: ${(rejection as Error).message}`,
+        `${error.message}; GitLab rejected the commit: ${rejection.message}`,
       )
     }
   }

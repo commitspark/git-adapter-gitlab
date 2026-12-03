@@ -520,30 +520,60 @@ describe('Entries', () => {
       mockAxiosInstance.post
         .mockResolvedValueOnce(headResponse('parent123'))
         .mockResolvedValueOnce(parentTreeResponse())
-        .mockRejectedValueOnce(commitRejection(403, '403 Forbidden'))
+        .mockRejectedValueOnce(
+          commitRejection(400, 'A file with this name already exists'),
+        )
         .mockRejectedValueOnce(new Error('Network error'))
 
       await expect(
         createCommit(mockOptions, mockAxiosInstance, commitDraft),
       ).rejects.toMatchObject({
-        code: ErrorCode.FORBIDDEN,
-        message: expect.stringContaining('403 Forbidden'),
+        code: ErrorCode.BAD_REQUEST,
+        message: expect.stringContaining(
+          'A file with this name already exists',
+        ),
       })
     })
 
-    it('should throw GitAdapterError with INTERNAL_ERROR when GitLab fails with a server error', async () => {
+    it('should include errors about invalid parameters returned by GitLab in the error message', async () => {
+      const rejection = new AxiosError('Request failed with status code 400')
+      rejection.response = {
+        status: 400,
+        data: { error: 'author_email is invalid' },
+      } as Partial<AxiosResponse> as AxiosResponse
       mockAxiosInstance.post
         .mockResolvedValueOnce(headResponse('parent123'))
         .mockResolvedValueOnce(parentTreeResponse())
-        .mockRejectedValueOnce(
-          commitRejection(500, '500 Internal Server Error'),
-        )
+        .mockRejectedValueOnce(rejection)
         .mockResolvedValueOnce(headResponse('parent123'))
 
       await expect(
         createCommit(mockOptions, mockAxiosInstance, commitDraft),
-      ).rejects.toMatchObject({ code: ErrorCode.INTERNAL_ERROR })
+      ).rejects.toMatchObject({
+        code: ErrorCode.BAD_REQUEST,
+        message: expect.stringContaining('author_email is invalid'),
+      })
     })
+
+    it.each([
+      ['a request without response', new AxiosError('timeout of 0ms exceeded')],
+      ['a server error', commitRejection(500, '500 Internal Server Error')],
+      ['a forbidden request', commitRejection(403, '403 Forbidden')],
+    ])(
+      'should throw the error unchanged without checking the branch for %s, as the commit may have been created',
+      async (_description, rejection) => {
+        mockAxiosInstance.post
+          .mockResolvedValueOnce(headResponse('parent123'))
+          .mockResolvedValueOnce(parentTreeResponse())
+          .mockRejectedValueOnce(rejection)
+          .mockResolvedValueOnce(headResponse('own-new-commit'))
+
+        await expect(
+          createCommit(mockOptions, mockAxiosInstance, commitDraft),
+        ).rejects.not.toMatchObject({ code: ErrorCode.CONFLICT })
+        expect(mockAxiosInstance.post).toHaveBeenCalledTimes(3)
+      },
+    )
 
     it('should reject invalid entry IDs without calling GitLab', async () => {
       await expect(

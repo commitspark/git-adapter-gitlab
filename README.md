@@ -29,8 +29,8 @@ the commit draft, and that a `GitAdapterError` with code `CONFLICT` is thrown ot
 Commitspark GraphQL API validate a change against `parentSha` (e.g. entry versions and references) and repeat this
 validation on `CONFLICT`, so that no change is written onto a state it was not validated against.
 
-Commits are created with GitLab's REST API for creating commits. GitLab's API offers no way to move a branch only if it
-still points to a given commit: `start_sha` is rejected for existing branches, and the server-side check of the branch head before writing cannot be given a commit by the client.
+GitLab's API offers no way to move a branch only if it still points to a given commit: `start_sha` is rejected for
+existing branches, and the server-side check of the branch head before writing cannot be given a commit by the client.
 This adapter therefore approximates the precondition:
 
 1. Right before committing, the branch head is compared with `parentSha`; if the branch has moved, `CONFLICT` is
@@ -38,7 +38,8 @@ This adapter therefore approximates the precondition:
 2. Entry files that are updated or deleted are sent with `last_commit_id` set to `parentSha`, so that GitLab rejects the
    commit if any of these files was changed after `parentSha`. Whether an entry is created or updated is decided from
    the entries at `parentSha`, so that GitLab also rejects creating an entry file that was created in the meantime.
-3. If GitLab rejects the commit and the branch has moved since `parentSha`, `CONFLICT` is thrown.
+3. If GitLab rejects the commit (status 400) and the branch has moved since `parentSha`, `CONFLICT` is thrown. Other
+   failures, e.g. timeouts, are reported unchanged, as the commit may have been created.
 
 **Limitation**: A commit by another writer that lands between the check in step 1 and the commit itself is only
 detected if it changes one of the entry files written by this commit. Changes to other entry files within this short

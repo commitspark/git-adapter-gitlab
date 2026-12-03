@@ -72,9 +72,11 @@ export async function postProjectRest<T>(
 function toGitAdapterError(error: unknown): GitAdapterError {
   if (error instanceof AxiosError) {
     const status = error.response?.status
-    const gitLabMessage = (
-      error.response?.data as { message?: unknown } | undefined
-    )?.message
+    // GitLab returns rejections in `message` and invalid parameters in `error`
+    const data = error.response?.data as
+      | { message?: unknown; error?: unknown }
+      | undefined
+    const gitLabMessage = data?.message ?? data?.error
     return new GitAdapterError(
       (status !== undefined && httpStatusErrorCodes[status]) ||
         ErrorCode.INTERNAL_ERROR,
