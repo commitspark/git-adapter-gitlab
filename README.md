@@ -53,8 +53,9 @@ names for branches written through this adapter.
 # Commit Author
 
 If `author` of a commit draft is set, it is sent as `author_name` and `author_email`, so that GitLab records it as
-author of the commit, while the owner of the access token is the committer. The person does not need access to the GitLab project. GitLab's GraphQL mutation `commitCreate`
-cannot set the author, which is why commits are created with the REST API.
+author of the commit, while the owner of the access token is the committer. The person does not need access to the
+GitLab project. GitLab's GraphQL mutation `commitCreate` cannot set the author, which is why commits are created with
+the REST API.
 
 # Example
 
