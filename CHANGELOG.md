@@ -17,6 +17,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Create commits with GitLab's REST API instead of the GraphQL mutation `commitCreate`, which cannot set the author of
   a commit; errors returned by GitLab are now included in the message of the thrown `GitAdapterError`
 
+### Fixed
+
+- Reject commits that overwrite changes made to a written entry file after `parentSha`, as described in the README;
+  GitLab's GraphQL mutation `commitCreate` ignored `lastCommitId`, while the REST API checks `last_commit_id`
+
 ## [2.0.0-beta.4] - 2026-11-26
 
 ### Added

@@ -47,12 +47,13 @@ window are not detected. For example, if one writer deletes entry `B` while anot
 `A` that references `B`, both commits can succeed and leave `A` with a reference to a non-existent entry. Lost updates
 of the written entries themselves cannot occur.
 
-GitLab rejects commits to a branch that has the same name as a tag, so such commits fail with `BAD_REQUEST`.
+For a branch that has the same name as a tag, it is not verified whether GitLab commits to the branch. Avoid such
+names for branches written through this adapter.
 
 # Commit Author
 
 If `author` of a commit draft is set, it is sent as `author_name` and `author_email`, so that GitLab records it as
-author of the commit. The person does not need access to the GitLab project. GitLab's GraphQL mutation `commitCreate`
+author of the commit, while the owner of the access token is the committer. The person does not need access to the GitLab project. GitLab's GraphQL mutation `commitCreate`
 cannot set the author, which is why commits are created with the REST API.
 
 # Example
