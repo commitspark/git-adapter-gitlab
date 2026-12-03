@@ -29,13 +29,13 @@ the commit draft, and that a `GitAdapterError` with code `CONFLICT` is thrown ot
 Commitspark GraphQL API validate a change against `parentSha` (e.g. entry versions and references) and repeat this
 validation on `CONFLICT`, so that no change is written onto a state it was not validated against.
 
-GitLab's API offers no way to move a branch only if it still points to a given commit: `startSha` is rejected for
-existing branches, and the server-side check of the branch head before writing cannot be given a commit by the client.
+Commits are created with GitLab's REST API for creating commits. GitLab's API offers no way to move a branch only if it
+still points to a given commit: `start_sha` is rejected for existing branches, and the server-side check of the branch head before writing cannot be given a commit by the client.
 This adapter therefore approximates the precondition:
 
 1. Right before committing, the branch head is compared with `parentSha`; if the branch has moved, `CONFLICT` is
    thrown.
-2. Entry files that are updated or deleted are sent with `lastCommitId` set to `parentSha`, so that GitLab rejects the
+2. Entry files that are updated or deleted are sent with `last_commit_id` set to `parentSha`, so that GitLab rejects the
    commit if any of these files was changed after `parentSha`. Whether an entry is created or updated is decided from
    the entries at `parentSha`, so that GitLab also rejects creating an entry file that was created in the meantime.
 3. If GitLab rejects the commit and the branch has moved since `parentSha`, `CONFLICT` is thrown.
@@ -47,6 +47,12 @@ window are not detected. For example, if one writer deletes entry `B` while anot
 of the written entries themselves cannot occur.
 
 GitLab rejects commits to a branch that has the same name as a tag, so such commits fail with `BAD_REQUEST`.
+
+# Commit Author
+
+If `author` of a commit draft is set, it is sent as `author_name` and `author_email`, so that GitLab records it as
+author of the commit. The person does not need access to the GitLab project. GitLab's GraphQL mutation `commitCreate`
+cannot set the author, which is why commits are created with the REST API.
 
 # Example
 

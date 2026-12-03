@@ -1,41 +1,50 @@
-import { ActionModel } from '../model/action.model.ts'
 import { EntryDraft } from '@commitspark/git-adapter'
 import { stringify } from 'yaml'
 import { ENTRY_EXTENSION } from './types.ts'
 
+/**
+ * File change in the format of the actions of GitLab's REST API for creating commits.
+ */
+export interface CommitAction {
+  action: 'create' | 'update' | 'delete'
+  file_path: string
+  content?: string
+  last_commit_id?: string
+}
+
 export function convertEntriesToActions(
   entryDrafts: EntryDraft[],
   existingIdMap: Map<string, boolean>,
-  parentSha: string | undefined,
+  parentSha: string,
   pathEntryFolder: string,
-): ActionModel[] {
+): CommitAction[] {
   if (!pathEntryFolder.endsWith('/')) {
     throw new Error('pathEntryFolder must end with a slash')
   }
 
-  const actions: ActionModel[] = []
-  entryDrafts.forEach((entryDraft) => {
-    let operation: string
+  return entryDrafts.map((entryDraft) => {
+    const filePath = `${pathEntryFolder}${entryDraft.id}${ENTRY_EXTENSION}`
+    // GitLab rejects updates and deletions of files changed after `last_commit_id`; it ignores the value on creation,
+    // where it rejects existing files instead
     if (entryDraft.deletion) {
-      operation = 'DELETE'
-    } else if (existingIdMap.has(entryDraft.id)) {
-      operation = 'UPDATE'
-    } else {
-      operation = 'CREATE'
+      return {
+        action: 'delete',
+        file_path: filePath,
+        last_commit_id: parentSha,
+      }
     }
-    actions.push(
-      new ActionModel(
-        operation,
-        stringify({
-          metadata: entryDraft.metadata,
-          data: entryDraft.data,
-        }),
-        `${pathEntryFolder}${entryDraft.id}${ENTRY_EXTENSION}`,
-        // GitLab rejects updates and deletions of files changed after this commit; it ignores the value on creation,
-        // where it rejects existing files instead
-        operation === 'CREATE' ? undefined : parentSha,
-      ),
-    )
+    const content = stringify({
+      metadata: entryDraft.metadata,
+      data: entryDraft.data,
+    })
+    if (existingIdMap.has(entryDraft.id)) {
+      return {
+        action: 'update',
+        file_path: filePath,
+        content,
+        last_commit_id: parentSha,
+      }
+    }
+    return { action: 'create', file_path: filePath, content }
   })
-  return actions
 }

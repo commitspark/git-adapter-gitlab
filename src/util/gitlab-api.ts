@@ -3,6 +3,7 @@ import { ErrorCode, GitAdapterError } from '@commitspark/git-adapter'
 import { GitLabRepositoryOptions } from '../index.ts'
 
 const GITLAB_GRAPHQL_API_URL = 'https://gitlab.com/api/graphql'
+const GITLAB_REST_API_URL = 'https://gitlab.com/api/v4'
 
 const httpStatusErrorCodes: Record<number, ErrorCode> = {
   400: ErrorCode.BAD_REQUEST,
@@ -32,18 +33,7 @@ export async function postGraphQL<T>(
       },
     )
   } catch (error) {
-    if (error instanceof AxiosError) {
-      const status = error.response?.status
-      throw new GitAdapterError(
-        (status !== undefined && httpStatusErrorCodes[status]) ||
-          ErrorCode.INTERNAL_ERROR,
-        `GitLab request failed: ${error.message}`,
-      )
-    }
-    throw new GitAdapterError(
-      ErrorCode.INTERNAL_ERROR,
-      `GitLab request failed: ${(error as Error).message}`,
-    )
+    throw toGitAdapterError(error)
   }
 
   if (response.data.errors) {
@@ -53,6 +43,51 @@ export async function postGraphQL<T>(
     )
   }
   return response.data.data as T
+}
+
+/**
+ * Sends a request to the GitLab REST API for the configured project, with `path` relative to the project, and returns
+ * the response body. Failed requests are thrown as `GitAdapterError`, including the error message returned by GitLab.
+ */
+export async function postProjectRest<T>(
+  gitRepositoryOptions: GitLabRepositoryOptions,
+  axiosInstance: AxiosInstance,
+  path: string,
+  body: Record<string, unknown>,
+): Promise<T> {
+  try {
+    const response = await axiosInstance.post<T>(
+      `${GITLAB_REST_API_URL}/projects/${encodeURIComponent(gitRepositoryOptions.projectPath)}${path}`,
+      body,
+      {
+        headers: { authorization: `Bearer ${gitRepositoryOptions.token}` },
+      },
+    )
+    return response.data
+  } catch (error) {
+    throw toGitAdapterError(error)
+  }
+}
+
+function toGitAdapterError(error: unknown): GitAdapterError {
+  if (error instanceof AxiosError) {
+    const status = error.response?.status
+    const gitLabMessage = (
+      error.response?.data as { message?: unknown } | undefined
+    )?.message
+    return new GitAdapterError(
+      (status !== undefined && httpStatusErrorCodes[status]) ||
+        ErrorCode.INTERNAL_ERROR,
+      `GitLab request failed: ${error.message}` +
+        (gitLabMessage === undefined
+          ? ''
+          : `: ${JSON.stringify(gitLabMessage)}`),
+    )
+  }
+  return new GitAdapterError(
+    ErrorCode.INTERNAL_ERROR,
+    `GitLab request failed: ${(error as Error).message}`,
+  )
 }
 
 export interface ProjectResponse<R> {

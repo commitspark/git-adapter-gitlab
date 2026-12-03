@@ -51,24 +51,6 @@ export function createBlobContentQuery(): string {
     `
 }
 
-export function createCommitMutation(): string {
-  return `
-      mutation CommitCreate($actions: [CommitAction!]!, $branch: String!, $message: String!, $projectPath: ID!) {
-        commitCreate(input: {
-          actions: $actions,
-          branch: $branch, 
-          projectPath: $projectPath,
-          message: $message,
-          }) {
-          commit {
-            sha
-          }
-          errors
-        }
-      }
-    `
-}
-
 export function createLatestCommitQuery(): string {
   return `query Content ($projectFullPath: ID!, $ref: String!, $branchRef: String!) {
         project(fullPath: $projectFullPath) {

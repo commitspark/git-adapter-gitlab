@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- Record field `author` of a commit draft as author of the commit, so that the person who made a change is recorded
+  even if they have no access to the GitLab project
+
+### Changed
+
+- Create commits with GitLab's REST API instead of the GraphQL mutation `commitCreate`, which cannot set the author of
+  a commit; errors returned by GitLab are now included in the message of the thrown `GitAdapterError`
+
 ## [2.0.0-beta.4] - 2026-11-26
 
 ### Added

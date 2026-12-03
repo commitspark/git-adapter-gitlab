@@ -1,7 +1,6 @@
 import {
   createBlobContentQuery,
   createBlobQuery,
-  createCommitMutation,
   createLatestCommitQuery,
 } from './util/graphql-query-factory.ts'
 import {
@@ -12,10 +11,13 @@ import {
   ErrorCode,
   GitAdapterError,
   isHiddenPath,
+  validateCommitAuthor,
   validateEntryId,
 } from '@commitspark/git-adapter'
-import { convertEntriesToActions } from './util/entries-to-actions-converter.ts'
-import { ActionModel } from './model/action.model.ts'
+import {
+  CommitAction,
+  convertEntriesToActions,
+} from './util/entries-to-actions-converter.ts'
 import { parse } from 'yaml'
 import { AxiosInstance } from 'axios'
 import { GitLabRepositoryOptions } from './index.ts'
@@ -30,6 +32,7 @@ import {
   assertCommitFound,
   getRepository,
   postGraphQL,
+  postProjectRest,
   ProjectResponse,
 } from './util/gitlab-api.ts'
 
@@ -256,10 +259,11 @@ export async function getLatestCommitHash(
 }
 
 /**
- * Commits the entry drafts with GitLab's `commitCreate` mutation. GitLab cannot move a branch only if it still points
- * to a given commit, so the commit precondition of the adapter interface is approximated as follows:
+ * Commits the entry drafts with GitLab's REST API for creating commits, which, unlike GitLab's GraphQL mutation
+ * `commitCreate`, can set the author of a commit. GitLab cannot move a branch only if it still points to a given
+ * commit, so the commit precondition of the adapter interface is approximated as follows:
  * - The branch head is compared with `parentSha` right before committing; if it has moved, `CONFLICT` is thrown.
- * - Each updated or deleted entry file and a written schema file are sent with `lastCommitId` set to `parentSha`, so
+ * - Each updated or deleted entry file and a written schema file are sent with `last_commit_id` set to `parentSha`, so
  *   that GitLab itself rejects the commit if the file was changed after `parentSha`. Whether an entry is created or
  *   updated is decided from the entries at `parentSha`, so that GitLab also rejects creating an entry that was created
  *   concurrently.
@@ -272,6 +276,9 @@ export async function createCommit(
   axiosInstance: AxiosInstance,
   commitDraft: CommitDraft,
 ): Promise<Commit> {
+  if (commitDraft.author !== undefined) {
+    validateCommitAuthor(commitDraft.author)
+  }
   commitDraft.entries.forEach((entryDraft) => validateEntryId(entryDraft.id))
   const pathEntryFolder = getPathEntryFolder(gitRepositoryOptions)
 
@@ -291,7 +298,7 @@ export async function createCommit(
     existingIdMap.set(entryHash.id, true),
   )
 
-  const actions: ActionModel[] = convertEntriesToActions(
+  const actions: CommitAction[] = convertEntriesToActions(
     commitDraft.entries,
     existingIdMap,
     commitDraft.parentSha,
@@ -299,43 +306,74 @@ export async function createCommit(
   )
   if (commitDraft.schema !== undefined) {
     // the schema file exists in every usable repository, as reads require it
-    actions.push(
-      new ActionModel(
-        'UPDATE',
-        commitDraft.schema,
-        getPathSchema(gitRepositoryOptions),
-        commitDraft.parentSha,
-      ),
-    )
+    actions.push({
+      action: 'update',
+      file_path: getPathSchema(gitRepositoryOptions),
+      content: commitDraft.schema,
+      last_commit_id: commitDraft.parentSha,
+    })
   }
 
-  const { commitCreate: mutationResult } = await postGraphQL<{
-    commitCreate: { commit: { sha: string } | null; errors: string[] }
-  }>(gitRepositoryOptions, axiosInstance, createCommitMutation(), {
-    actions,
-    branch: commitDraft.ref, // if `ref` is a hash and not a branch, commits are rejected by GitLab
-    // GitLab takes a single Git commit message, in which a blank line separates the body
-    message:
-      commitDraft.body === undefined
-        ? commitDraft.message
-        : `${commitDraft.message}\n\n${commitDraft.body}`,
-    projectPath: gitRepositoryOptions.projectPath,
-  })
-  if (mutationResult.errors.length > 0) {
-    // rejections due to concurrent changes are detected by the branch having moved instead of by GitLab's error
-    // messages, which are not part of its API contract
+  let commit: { id: string }
+  try {
+    commit = await postProjectRest<{ id: string }>(
+      gitRepositoryOptions,
+      axiosInstance,
+      '/repository/commits',
+      {
+        branch: commitDraft.ref, // if `ref` is a hash and not a branch, commits are rejected by GitLab
+        // GitLab takes a single Git commit message, in which a blank line separates the body
+        commit_message:
+          commitDraft.body === undefined
+            ? commitDraft.message
+            : `${commitDraft.message}\n\n${commitDraft.body}`,
+        actions,
+        // only the author is set, GitLab sets the committer itself
+        ...(commitDraft.author === undefined
+          ? {}
+          : {
+              author_name: commitDraft.author.name,
+              author_email: commitDraft.author.email,
+            }),
+      },
+    )
+  } catch (error) {
+    // rejections due to concurrent changes are detected by the branch having moved instead of by GitLab's status codes
+    // and error messages, which do not tell them apart from other rejections
+    await assertBranchHasNotMovedAfterRejection(
+      gitRepositoryOptions,
+      axiosInstance,
+      commitDraft,
+      error,
+    )
+    throw error
+  }
+
+  return { commitHash: commit.id }
+}
+
+// throws CONFLICT if the branch has moved, and otherwise returns, also if the check itself fails, so that the error of
+// the rejected commit is reported
+async function assertBranchHasNotMovedAfterRejection(
+  gitRepositoryOptions: GitLabRepositoryOptions,
+  axiosInstance: AxiosInstance,
+  commitDraft: CommitDraft,
+  rejection: unknown,
+): Promise<void> {
+  try {
     await assertBranchHasNotMoved(
       gitRepositoryOptions,
       axiosInstance,
       commitDraft,
     )
-    throw new GitAdapterError(
-      ErrorCode.BAD_REQUEST,
-      `Failed to create commit: ${mutationResult.errors.join('; ')}`,
-    )
+  } catch (error) {
+    if (error instanceof GitAdapterError && error.code === ErrorCode.CONFLICT) {
+      throw new GitAdapterError(
+        ErrorCode.CONFLICT,
+        `${error.message}; GitLab rejected the commit: ${(rejection as Error).message}`,
+      )
+    }
   }
-
-  return { commitHash: (mutationResult.commit as { sha: string }).sha }
 }
 
 async function assertBranchHasNotMoved(
