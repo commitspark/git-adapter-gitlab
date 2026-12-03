@@ -3,6 +3,7 @@ import { ErrorCode, GitAdapterError } from '@commitspark/git-adapter'
 import { GitLabRepositoryOptions } from '../index.ts'
 
 const GITLAB_GRAPHQL_API_URL = 'https://gitlab.com/api/graphql'
+const GITLAB_REST_API_URL = 'https://gitlab.com/api/v4'
 
 const httpStatusErrorCodes: Record<number, ErrorCode> = {
   400: ErrorCode.BAD_REQUEST,
@@ -32,18 +33,7 @@ export async function postGraphQL<T>(
       },
     )
   } catch (error) {
-    if (error instanceof AxiosError) {
-      const status = error.response?.status
-      throw new GitAdapterError(
-        (status !== undefined && httpStatusErrorCodes[status]) ||
-          ErrorCode.INTERNAL_ERROR,
-        `GitLab request failed: ${error.message}`,
-      )
-    }
-    throw new GitAdapterError(
-      ErrorCode.INTERNAL_ERROR,
-      `GitLab request failed: ${(error as Error).message}`,
-    )
+    throw toGitAdapterError(error)
   }
 
   if (response.data.errors) {
@@ -53,6 +43,49 @@ export async function postGraphQL<T>(
     )
   }
   return response.data.data as T
+}
+
+export async function postProjectRest<T>(
+  gitRepositoryOptions: GitLabRepositoryOptions,
+  axiosInstance: AxiosInstance,
+  path: string,
+  body: Record<string, unknown>,
+): Promise<T> {
+  try {
+    const response = await axiosInstance.post<T>(
+      `${GITLAB_REST_API_URL}/projects/${encodeURIComponent(gitRepositoryOptions.projectPath)}${path}`,
+      body,
+      {
+        headers: { authorization: `Bearer ${gitRepositoryOptions.token}` },
+      },
+    )
+    return response.data
+  } catch (error) {
+    throw toGitAdapterError(error)
+  }
+}
+
+function toGitAdapterError(error: unknown): GitAdapterError {
+  if (error instanceof AxiosError) {
+    const status = error.response?.status
+    // GitLab usually returns the reason in `message`, and for some invalid parameters in `error`
+    const data = error.response?.data as
+      | { message?: unknown; error?: unknown }
+      | undefined
+    const gitLabMessage = data?.message ?? data?.error
+    return new GitAdapterError(
+      (status !== undefined && httpStatusErrorCodes[status]) ||
+        ErrorCode.INTERNAL_ERROR,
+      `GitLab request failed: ${error.message}` +
+        (gitLabMessage === undefined
+          ? ''
+          : `: ${JSON.stringify(gitLabMessage)}`),
+    )
+  }
+  return new GitAdapterError(
+    ErrorCode.INTERNAL_ERROR,
+    `GitLab request failed: ${(error as Error).message}`,
+  )
 }
 
 export interface ProjectResponse<R> {
@@ -92,4 +125,29 @@ export function assertCommitFound(
       `Commit "${commitHash}" not found in GitLab project "${gitRepositoryOptions.projectPath}"`,
     )
   }
+}
+
+export interface Connection<T> {
+  nodes: T[]
+  pageInfo: { hasNextPage: boolean; endCursor: string | null }
+}
+
+export const EMPTY_CONNECTION: Connection<never> = {
+  nodes: [],
+  pageInfo: { hasNextPage: false, endCursor: null },
+}
+
+export async function fetchAllNodes<T>(
+  fetchPage: (after: string | null) => Promise<Connection<T>>,
+): Promise<T[]> {
+  const nodes: T[] = []
+  let after: string | null = null
+  do {
+    const connection: Connection<T> = await fetchPage(after)
+    nodes.push(...connection.nodes)
+    after = connection.pageInfo.hasNextPage
+      ? connection.pageInfo.endCursor
+      : null
+  } while (after !== null)
+  return nodes
 }

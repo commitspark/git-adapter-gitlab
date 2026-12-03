@@ -1,7 +1,5 @@
 import {
-  createBlobContentQuery,
   createBlobQuery,
-  createCommitMutation,
   createLatestCommitQuery,
 } from './util/graphql-query-factory.ts'
 import {
@@ -14,9 +12,10 @@ import {
   isHiddenPath,
   validateEntryId,
 } from '@commitspark/git-adapter'
-import { convertEntriesToActions } from './util/entries-to-actions-converter.ts'
-import { ActionModel } from './model/action.model.ts'
-import { parse } from 'yaml'
+import {
+  CommitAction,
+  convertEntriesToActions,
+} from './util/entries-to-actions-converter.ts'
 import { AxiosInstance } from 'axios'
 import { GitLabRepositoryOptions } from './index.ts'
 import {
@@ -28,41 +27,19 @@ import {
 import { ENTRY_EXTENSION } from './util/types.ts'
 import {
   assertCommitFound,
+  Connection,
+  EMPTY_CONNECTION,
+  fetchAllNodes,
   getRepository,
   postGraphQL,
+  postProjectRest,
   ProjectResponse,
 } from './util/gitlab-api.ts'
+import { getBlobContents } from './util/blob-contents.ts'
+import { parseEntry } from './util/entry-factory.ts'
 
 // symbolic links are stored as blobs, but are not files
 const SYMBOLIC_LINK_MODE = '120000'
-// number of blob paths requested at once; the complexity score of a blob query grows by about 2 per path, and GitLab
-// rejects queries scoring above 200 (unauthenticated) or 250 (authenticated)
-const BLOB_PATHS_BATCH_SIZE = 50
-
-interface Connection<T> {
-  nodes: T[]
-  pageInfo: { hasNextPage: boolean; endCursor: string | null }
-}
-
-const EMPTY_CONNECTION: Connection<never> = {
-  nodes: [],
-  pageInfo: { hasNextPage: false, endCursor: null },
-}
-
-async function fetchAllNodes<T>(
-  fetchPage: (after: string | null) => Promise<Connection<T>>,
-): Promise<T[]> {
-  const nodes: T[] = []
-  let after: string | null = null
-  do {
-    const connection: Connection<T> = await fetchPage(after)
-    nodes.push(...connection.nodes)
-    after = connection.pageInfo.hasNextPage
-      ? connection.pageInfo.endCursor
-      : null
-  } while (after !== null)
-  return nodes
-}
 
 export async function getEntryHashes(
   gitRepositoryOptions: GitLabRepositoryOptions,
@@ -112,42 +89,6 @@ export async function getEntryHashes(
     }))
 }
 
-async function getBlobContents(
-  gitRepositoryOptions: GitLabRepositoryOptions,
-  axiosInstance: AxiosInstance,
-  commitHash: string,
-  paths: string[],
-): Promise<{ path: string; rawBlob: string }[]> {
-  const queryContent = createBlobContentQuery()
-  const blobs: { path: string; rawBlob: string }[] = []
-  for (let index = 0; index < paths.length; index += BLOB_PATHS_BATCH_SIZE) {
-    const batchPaths = paths.slice(index, index + BLOB_PATHS_BATCH_SIZE)
-    blobs.push(
-      ...(await fetchAllNodes<{ path: string; rawBlob: string }>(
-        async (after) => {
-          const repository = getRepository(
-            gitRepositoryOptions,
-            await postGraphQL<
-              ProjectResponse<{
-                commit: { sha: string } | null
-                blobs: Connection<{ path: string; rawBlob: string }>
-              }>
-            >(gitRepositoryOptions, axiosInstance, queryContent, {
-              projectFullPath: gitRepositoryOptions.projectPath,
-              ref: commitHash,
-              paths: batchPaths,
-              after: after,
-            }),
-          )
-          assertCommitFound(gitRepositoryOptions, repository.commit, commitHash)
-          return repository.blobs
-        },
-      )),
-    )
-  }
-  return blobs
-}
-
 export async function getEntriesByIds(
   gitRepositoryOptions: GitLabRepositoryOptions,
   axiosInstance: AxiosInstance,
@@ -172,30 +113,6 @@ export async function getEntriesByIds(
       blob.rawBlob,
     ),
   )
-}
-
-const parseEntry = (id: string, fileContent: string): Entry => {
-  let content: unknown
-  try {
-    content = parse(fileContent)
-  } catch (error) {
-    throw new GitAdapterError(
-      ErrorCode.BAD_REPOSITORY_DATA,
-      `Entry file of entry "${id}" is no valid YAML: ${(error as Error).message}`,
-    )
-  }
-  if (
-    typeof content !== 'object' ||
-    content === null ||
-    Array.isArray(content)
-  ) {
-    throw new GitAdapterError(
-      ErrorCode.BAD_REPOSITORY_DATA,
-      `Entry file of entry "${id}" does not contain a YAML mapping`,
-    )
-  }
-  const { metadata, data } = content as Pick<Entry, 'metadata' | 'data'>
-  return { id: id, metadata: metadata, data: data }
 }
 
 export async function getSchema(
@@ -256,10 +173,11 @@ export async function getLatestCommitHash(
 }
 
 /**
- * Commits the entry drafts with GitLab's `commitCreate` mutation. GitLab cannot move a branch only if it still points
- * to a given commit, so the commit precondition of the adapter interface is approximated as follows:
+ * Uses the REST API instead of GraphQL, as the GraphQL mutation `commitCreate` cannot set the author. GitLab cannot
+ * move a branch only if it still points to a given commit, so the commit precondition of the adapter interface is
+ * approximated as follows:
  * - The branch head is compared with `parentSha` right before committing; if it has moved, `CONFLICT` is thrown.
- * - Each updated or deleted entry file and a written schema file are sent with `lastCommitId` set to `parentSha`, so
+ * - Each updated or deleted entry file and a written schema file are sent with `last_commit_id` set to `parentSha`, so
  *   that GitLab itself rejects the commit if the file was changed after `parentSha`. Whether an entry is created or
  *   updated is decided from the entries at `parentSha`, so that GitLab also rejects creating an entry that was created
  *   concurrently.
@@ -291,7 +209,7 @@ export async function createCommit(
     existingIdMap.set(entryHash.id, true),
   )
 
-  const actions: ActionModel[] = convertEntriesToActions(
+  const actions: CommitAction[] = convertEntriesToActions(
     commitDraft.entries,
     existingIdMap,
     commitDraft.parentSha,
@@ -299,43 +217,77 @@ export async function createCommit(
   )
   if (commitDraft.schema !== undefined) {
     // the schema file exists in every usable repository, as reads require it
-    actions.push(
-      new ActionModel(
-        'UPDATE',
-        commitDraft.schema,
-        getPathSchema(gitRepositoryOptions),
-        commitDraft.parentSha,
-      ),
-    )
+    actions.push({
+      action: 'update',
+      file_path: getPathSchema(gitRepositoryOptions),
+      content: commitDraft.schema,
+      last_commit_id: commitDraft.parentSha,
+    })
   }
 
-  const { commitCreate: mutationResult } = await postGraphQL<{
-    commitCreate: { commit: { sha: string } | null; errors: string[] }
-  }>(gitRepositoryOptions, axiosInstance, createCommitMutation(), {
-    actions,
-    branch: commitDraft.ref, // if `ref` is a hash and not a branch, commits are rejected by GitLab
-    // GitLab takes a single Git commit message, in which a blank line separates the body
-    message:
-      commitDraft.body === undefined
-        ? commitDraft.message
-        : `${commitDraft.message}\n\n${commitDraft.body}`,
-    projectPath: gitRepositoryOptions.projectPath,
-  })
-  if (mutationResult.errors.length > 0) {
-    // rejections due to concurrent changes are detected by the branch having moved instead of by GitLab's error
-    // messages, which are not part of its API contract
+  let commit: { id: string }
+  try {
+    commit = await postProjectRest<{ id: string }>(
+      gitRepositoryOptions,
+      axiosInstance,
+      '/repository/commits',
+      {
+        branch: commitDraft.ref, // if `ref` is a hash and not a branch, commits are rejected by GitLab
+        // GitLab takes a single Git commit message, in which a blank line separates the body
+        commit_message:
+          commitDraft.body === undefined
+            ? commitDraft.message
+            : `${commitDraft.message}\n\n${commitDraft.body}`,
+        actions,
+        ...(commitDraft.author === undefined
+          ? {}
+          : {
+              author_name: commitDraft.author.name,
+              author_email: commitDraft.author.email,
+            }),
+      },
+    )
+  } catch (error) {
+    // a concurrent commit is detected by the moved branch, as GitLab's error messages are not part of its API contract;
+    // only rejections (status 400) are checked, as after other failures the commit may have been created by this call
+    if (
+      error instanceof GitAdapterError &&
+      error.code === ErrorCode.BAD_REQUEST
+    ) {
+      await assertBranchHasNotMovedAfterRejection(
+        gitRepositoryOptions,
+        axiosInstance,
+        commitDraft,
+        error,
+      )
+    }
+    throw error
+  }
+
+  return { commitHash: commit.id }
+}
+
+// errors of the check are ignored, so that the rejection of the commit is reported
+async function assertBranchHasNotMovedAfterRejection(
+  gitRepositoryOptions: GitLabRepositoryOptions,
+  axiosInstance: AxiosInstance,
+  commitDraft: CommitDraft,
+  rejection: GitAdapterError,
+): Promise<void> {
+  try {
     await assertBranchHasNotMoved(
       gitRepositoryOptions,
       axiosInstance,
       commitDraft,
     )
-    throw new GitAdapterError(
-      ErrorCode.BAD_REQUEST,
-      `Failed to create commit: ${mutationResult.errors.join('; ')}`,
-    )
+  } catch (error) {
+    if (error instanceof GitAdapterError && error.code === ErrorCode.CONFLICT) {
+      throw new GitAdapterError(
+        ErrorCode.CONFLICT,
+        `${error.message}; GitLab rejected the commit: ${rejection.message}`,
+      )
+    }
   }
-
-  return { commitHash: (mutationResult.commit as { sha: string }).sha }
 }
 
 async function assertBranchHasNotMoved(
