@@ -11,7 +11,6 @@ import {
   ErrorCode,
   GitAdapterError,
   isHiddenPath,
-  validateCommitAuthor,
   validateEntryId,
 } from '@commitspark/git-adapter'
 import {
@@ -276,9 +275,6 @@ export async function createCommit(
   axiosInstance: AxiosInstance,
   commitDraft: CommitDraft,
 ): Promise<Commit> {
-  if (commitDraft.author !== undefined) {
-    validateCommitAuthor(commitDraft.author)
-  }
   commitDraft.entries.forEach((entryDraft) => validateEntryId(entryDraft.id))
   const pathEntryFolder = getPathEntryFolder(gitRepositoryOptions)
 

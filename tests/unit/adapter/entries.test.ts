@@ -463,16 +463,6 @@ describe('Entries', () => {
       })
     })
 
-    it('should throw GitAdapterError with BAD_REQUEST without calling GitLab for an invalid author', async () => {
-      await expect(
-        createCommit(mockOptions, mockAxiosInstance, {
-          ...commitDraft,
-          author: { name: 'Jane', email: '' },
-        }),
-      ).rejects.toMatchObject({ code: ErrorCode.BAD_REQUEST })
-      expect(mockAxiosInstance.post).not.toHaveBeenCalled()
-    })
-
     it('should throw GitAdapterError with CONFLICT without committing when the branch has moved', async () => {
       mockAxiosInstance.post.mockResolvedValueOnce(headResponse('concurrent'))
 
