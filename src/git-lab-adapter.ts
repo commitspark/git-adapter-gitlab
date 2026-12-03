@@ -258,9 +258,9 @@ export async function getLatestCommitHash(
 }
 
 /**
- * Commits the entry drafts with GitLab's REST API for creating commits, which, unlike GitLab's GraphQL mutation
- * `commitCreate`, can set the author of a commit. GitLab cannot move a branch only if it still points to a given
- * commit, so the commit precondition of the adapter interface is approximated as follows:
+ * Uses the REST API instead of GraphQL, as the GraphQL mutation `commitCreate` cannot set the author. GitLab cannot
+ * move a branch only if it still points to a given commit, so the commit precondition of the adapter interface is
+ * approximated as follows:
  * - The branch head is compared with `parentSha` right before committing; if it has moved, `CONFLICT` is thrown.
  * - Each updated or deleted entry file and a written schema file are sent with `last_commit_id` set to `parentSha`, so
  *   that GitLab itself rejects the commit if the file was changed after `parentSha`. Whether an entry is created or
@@ -324,7 +324,6 @@ export async function createCommit(
             ? commitDraft.message
             : `${commitDraft.message}\n\n${commitDraft.body}`,
         actions,
-        // GitLab sets the committer to the owner of the access token
         ...(commitDraft.author === undefined
           ? {}
           : {
@@ -334,10 +333,8 @@ export async function createCommit(
       },
     )
   } catch (error) {
-    // GitLab rejects commits with status 400, which is mapped to BAD_REQUEST; rejections due to concurrent changes are
-    // detected by the branch having moved instead of by GitLab's error messages, which are not part of its API
-    // contract. After other failures, e.g. timeouts or server errors, the branch is not checked, as the commit may have
-    // been created, and the branch moved by it would be reported as CONFLICT, so that callers would commit again.
+    // a concurrent commit is detected by the moved branch, as GitLab's error messages are not part of its API contract;
+    // only rejections (status 400) are checked, as after other failures the commit may have been created by this call
     if (
       error instanceof GitAdapterError &&
       error.code === ErrorCode.BAD_REQUEST
@@ -355,8 +352,7 @@ export async function createCommit(
   return { commitHash: commit.id }
 }
 
-// returns without error even if the check itself fails, so that the caller reports the rejection of the commit instead
-// of the error of the check
+// errors of the check are ignored, so that the rejection of the commit is reported
 async function assertBranchHasNotMovedAfterRejection(
   gitRepositoryOptions: GitLabRepositoryOptions,
   axiosInstance: AxiosInstance,

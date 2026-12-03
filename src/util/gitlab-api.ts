@@ -45,11 +45,6 @@ export async function postGraphQL<T>(
   return response.data.data as T
 }
 
-/**
- * Sends a POST request to the GitLab REST API for the configured project, with `path` relative to the project, and
- * returns the response body. Failed requests are thrown as `GitAdapterError`, including the error message returned by
- * GitLab, if any.
- */
 export async function postProjectRest<T>(
   gitRepositoryOptions: GitLabRepositoryOptions,
   axiosInstance: AxiosInstance,

@@ -2,9 +2,6 @@ import { EntryDraft } from '@commitspark/git-adapter'
 import { stringify } from 'yaml'
 import { ENTRY_EXTENSION } from './types.ts'
 
-/**
- * File change in the format of an item of `actions` in GitLab's REST API for creating commits.
- */
 export interface CommitAction {
   action: 'create' | 'update' | 'delete'
   file_path: string
