@@ -47,8 +47,8 @@ window are not detected. For example, if one writer deletes entry `B` while anot
 `A` that references `B`, both commits can succeed and leave `A` with a reference to a non-existent entry. Lost updates
 of the written entries themselves cannot occur.
 
-For a branch that has the same name as a tag, it is not verified whether GitLab commits to the branch. Avoid such
-names for branches written through this adapter.
+GitLab rejects commits to a branch that has the same name as a tag, so such commits fail with `BAD_REQUEST`, and
+neither the branch nor the tag is changed.
 
 # Commit Author
 
