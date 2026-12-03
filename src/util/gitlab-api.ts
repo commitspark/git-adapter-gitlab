@@ -126,3 +126,28 @@ export function assertCommitFound(
     )
   }
 }
+
+export interface Connection<T> {
+  nodes: T[]
+  pageInfo: { hasNextPage: boolean; endCursor: string | null }
+}
+
+export const EMPTY_CONNECTION: Connection<never> = {
+  nodes: [],
+  pageInfo: { hasNextPage: false, endCursor: null },
+}
+
+export async function fetchAllNodes<T>(
+  fetchPage: (after: string | null) => Promise<Connection<T>>,
+): Promise<T[]> {
+  const nodes: T[] = []
+  let after: string | null = null
+  do {
+    const connection: Connection<T> = await fetchPage(after)
+    nodes.push(...connection.nodes)
+    after = connection.pageInfo.hasNextPage
+      ? connection.pageInfo.endCursor
+      : null
+  } while (after !== null)
+  return nodes
+}

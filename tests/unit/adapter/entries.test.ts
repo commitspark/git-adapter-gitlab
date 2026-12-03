@@ -693,30 +693,17 @@ describe('Entries', () => {
       },
     )
 
-    it.each([
-      ['invalid YAML', 'a: [\n', 'is no valid YAML'],
-      [
-        'YAML without a mapping',
-        'just text\n',
-        'does not contain a YAML mapping',
-      ],
-      ['an empty file', '', 'does not contain a YAML mapping'],
-    ])(
-      'should report an entry file with %s as invalid repository data',
-      async (_description, rawBlob, message) => {
-        mockAxiosInstance.post.mockResolvedValue(
-          blobsResponse([{ path: 'commitspark/entries/a.yaml', rawBlob }]),
-        )
+    // the parsing of entry files is covered by the unit tests of parseEntry()
+    it('should report an unreadable entry file as invalid repository data', async () => {
+      mockAxiosInstance.post.mockResolvedValue(
+        blobsResponse([
+          { path: 'commitspark/entries/a.yaml', rawBlob: 'a: [\n' },
+        ]),
+      )
 
-        await expect(
-          getEntriesByIds(mockOptions, mockAxiosInstance, 'abc123', ['a']),
-        ).rejects.toMatchObject({
-          code: ErrorCode.BAD_REPOSITORY_DATA,
-          message: expect.stringContaining(
-            `Entry file of entry "a" ${message}`,
-          ),
-        })
-      },
-    )
+      await expect(
+        getEntriesByIds(mockOptions, mockAxiosInstance, 'abc123', ['a']),
+      ).rejects.toMatchObject({ code: ErrorCode.BAD_REPOSITORY_DATA })
+    })
   })
 })

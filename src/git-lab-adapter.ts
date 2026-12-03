@@ -1,5 +1,4 @@
 import {
-  createBlobContentQuery,
   createBlobQuery,
   createLatestCommitQuery,
 } from './util/graphql-query-factory.ts'
@@ -17,7 +16,6 @@ import {
   CommitAction,
   convertEntriesToActions,
 } from './util/entries-to-actions-converter.ts'
-import { parse } from 'yaml'
 import { AxiosInstance } from 'axios'
 import { GitLabRepositoryOptions } from './index.ts'
 import {
@@ -29,42 +27,19 @@ import {
 import { ENTRY_EXTENSION } from './util/types.ts'
 import {
   assertCommitFound,
+  Connection,
+  EMPTY_CONNECTION,
+  fetchAllNodes,
   getRepository,
   postGraphQL,
   postProjectRest,
   ProjectResponse,
 } from './util/gitlab-api.ts'
+import { getBlobContents } from './util/blob-contents.ts'
+import { parseEntry } from './util/entry-factory.ts'
 
 // symbolic links are stored as blobs, but are not files
 const SYMBOLIC_LINK_MODE = '120000'
-// number of blob paths requested at once; the complexity score of a blob query grows by about 2 per path, and GitLab
-// rejects queries scoring above 200 (unauthenticated) or 250 (authenticated)
-const BLOB_PATHS_BATCH_SIZE = 50
-
-interface Connection<T> {
-  nodes: T[]
-  pageInfo: { hasNextPage: boolean; endCursor: string | null }
-}
-
-const EMPTY_CONNECTION: Connection<never> = {
-  nodes: [],
-  pageInfo: { hasNextPage: false, endCursor: null },
-}
-
-async function fetchAllNodes<T>(
-  fetchPage: (after: string | null) => Promise<Connection<T>>,
-): Promise<T[]> {
-  const nodes: T[] = []
-  let after: string | null = null
-  do {
-    const connection: Connection<T> = await fetchPage(after)
-    nodes.push(...connection.nodes)
-    after = connection.pageInfo.hasNextPage
-      ? connection.pageInfo.endCursor
-      : null
-  } while (after !== null)
-  return nodes
-}
 
 export async function getEntryHashes(
   gitRepositoryOptions: GitLabRepositoryOptions,
@@ -114,42 +89,6 @@ export async function getEntryHashes(
     }))
 }
 
-async function getBlobContents(
-  gitRepositoryOptions: GitLabRepositoryOptions,
-  axiosInstance: AxiosInstance,
-  commitHash: string,
-  paths: string[],
-): Promise<{ path: string; rawBlob: string }[]> {
-  const queryContent = createBlobContentQuery()
-  const blobs: { path: string; rawBlob: string }[] = []
-  for (let index = 0; index < paths.length; index += BLOB_PATHS_BATCH_SIZE) {
-    const batchPaths = paths.slice(index, index + BLOB_PATHS_BATCH_SIZE)
-    blobs.push(
-      ...(await fetchAllNodes<{ path: string; rawBlob: string }>(
-        async (after) => {
-          const repository = getRepository(
-            gitRepositoryOptions,
-            await postGraphQL<
-              ProjectResponse<{
-                commit: { sha: string } | null
-                blobs: Connection<{ path: string; rawBlob: string }>
-              }>
-            >(gitRepositoryOptions, axiosInstance, queryContent, {
-              projectFullPath: gitRepositoryOptions.projectPath,
-              ref: commitHash,
-              paths: batchPaths,
-              after: after,
-            }),
-          )
-          assertCommitFound(gitRepositoryOptions, repository.commit, commitHash)
-          return repository.blobs
-        },
-      )),
-    )
-  }
-  return blobs
-}
-
 export async function getEntriesByIds(
   gitRepositoryOptions: GitLabRepositoryOptions,
   axiosInstance: AxiosInstance,
@@ -174,30 +113,6 @@ export async function getEntriesByIds(
       blob.rawBlob,
     ),
   )
-}
-
-const parseEntry = (id: string, fileContent: string): Entry => {
-  let content: unknown
-  try {
-    content = parse(fileContent)
-  } catch (error) {
-    throw new GitAdapterError(
-      ErrorCode.BAD_REPOSITORY_DATA,
-      `Entry file of entry "${id}" is no valid YAML: ${(error as Error).message}`,
-    )
-  }
-  if (
-    typeof content !== 'object' ||
-    content === null ||
-    Array.isArray(content)
-  ) {
-    throw new GitAdapterError(
-      ErrorCode.BAD_REPOSITORY_DATA,
-      `Entry file of entry "${id}" does not contain a YAML mapping`,
-    )
-  }
-  const { metadata, data } = content as Pick<Entry, 'metadata' | 'data'>
-  return { id: id, metadata: metadata, data: data }
 }
 
 export async function getSchema(
