@@ -324,7 +324,7 @@ export async function createCommit(
             ? commitDraft.message
             : `${commitDraft.message}\n\n${commitDraft.body}`,
         actions,
-        // only the author is set, GitLab sets the committer itself
+        // GitLab sets the committer to the owner of the access token
         ...(commitDraft.author === undefined
           ? {}
           : {
@@ -336,8 +336,8 @@ export async function createCommit(
   } catch (error) {
     // GitLab rejects commits with status 400, which is mapped to BAD_REQUEST; rejections due to concurrent changes are
     // detected by the branch having moved instead of by GitLab's error messages, which are not part of its API
-    // contract. Other failures, e.g. timeouts or server errors, are not checked, as the commit may have been created
-    // and the moved branch would then be reported as CONFLICT, leading callers to commit again.
+    // contract. After other failures, e.g. timeouts or server errors, the branch is not checked, as the commit may have
+    // been created, and the branch moved by it would be reported as CONFLICT, so that callers would commit again.
     if (
       error instanceof GitAdapterError &&
       error.code === ErrorCode.BAD_REQUEST
@@ -355,8 +355,8 @@ export async function createCommit(
   return { commitHash: commit.id }
 }
 
-// throws CONFLICT if the branch has moved, and otherwise returns, also if the check itself fails, so that the error of
-// the rejected commit is reported
+// returns without error even if the check itself fails, so that the caller reports the rejection of the commit instead
+// of the error of the check
 async function assertBranchHasNotMovedAfterRejection(
   gitRepositoryOptions: GitLabRepositoryOptions,
   axiosInstance: AxiosInstance,

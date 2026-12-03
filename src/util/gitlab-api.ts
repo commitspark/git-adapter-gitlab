@@ -46,8 +46,9 @@ export async function postGraphQL<T>(
 }
 
 /**
- * Sends a request to the GitLab REST API for the configured project, with `path` relative to the project, and returns
- * the response body. Failed requests are thrown as `GitAdapterError`, including the error message returned by GitLab.
+ * Sends a POST request to the GitLab REST API for the configured project, with `path` relative to the project, and
+ * returns the response body. Failed requests are thrown as `GitAdapterError`, including the error message returned by
+ * GitLab, if any.
  */
 export async function postProjectRest<T>(
   gitRepositoryOptions: GitLabRepositoryOptions,
@@ -72,7 +73,7 @@ export async function postProjectRest<T>(
 function toGitAdapterError(error: unknown): GitAdapterError {
   if (error instanceof AxiosError) {
     const status = error.response?.status
-    // GitLab returns rejections in `message` and invalid parameters in `error`
+    // GitLab usually returns the reason in `message`, and for some invalid parameters in `error`
     const data = error.response?.data as
       | { message?: unknown; error?: unknown }
       | undefined
