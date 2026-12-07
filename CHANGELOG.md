@@ -18,6 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   commit
 - Include the error message returned by GitLab in the message of the thrown `GitAdapterError`, so that callers can see
   why a request failed
+- Declare `@commitspark/git-adapter` as peer dependency instead of dependency, so that a project installs a single copy
+  shared with the Commitspark GraphQL API and incompatible versions fail at installation
 
 ### Fixed
 
