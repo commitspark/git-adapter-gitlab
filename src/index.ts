@@ -1,5 +1,4 @@
 import { GitAdapter } from '@commitspark/git-adapter'
-import axios from 'axios'
 import {
   createCommit as createCommitFn,
   getEntriesByIds as getEntriesByIdsFn,
@@ -16,23 +15,21 @@ export interface GitLabRepositoryOptions {
 }
 
 export function createAdapter(options: GitLabRepositoryOptions): GitAdapter {
-  const axiosInstance = axios.create()
-
   return {
     async getEntryHashes(commitHash: string) {
-      return getEntryHashesFn(options, axiosInstance, commitHash)
+      return getEntryHashesFn(options, commitHash)
     },
     async getEntriesByIds(commitHash: string, ids: string[]) {
-      return getEntriesByIdsFn(options, axiosInstance, commitHash, ids)
+      return getEntriesByIdsFn(options, commitHash, ids)
     },
     async getSchema(commitHash: string) {
-      return getSchemaFn(options, axiosInstance, commitHash)
+      return getSchemaFn(options, commitHash)
     },
     async getLatestCommitHash(ref: string) {
-      return getLatestCommitHashFn(options, axiosInstance, ref)
+      return getLatestCommitHashFn(options, ref)
     },
     async createCommit(commitDraft) {
-      return createCommitFn(options, axiosInstance, commitDraft)
+      return createCommitFn(options, commitDraft)
     },
   }
 }

@@ -1,4 +1,3 @@
-import { AxiosError, AxiosInstance } from 'axios'
 import { ErrorCode, GitAdapterError } from '@commitspark/git-adapter'
 import { GitLabRepositoryOptions } from '../index.ts'
 
@@ -19,72 +18,73 @@ const httpStatusErrorCodes: Record<number, ErrorCode> = {
  */
 export async function postGraphQL<T>(
   gitRepositoryOptions: GitLabRepositoryOptions,
-  axiosInstance: AxiosInstance,
   query: string,
   variables: Record<string, unknown>,
 ): Promise<T> {
-  let response
-  try {
-    response = await axiosInstance.post<{ data?: T; errors?: unknown }>(
-      GITLAB_GRAPHQL_API_URL,
-      { query, variables },
-      {
-        headers: { authorization: `Bearer ${gitRepositoryOptions.token}` },
-      },
-    )
-  } catch (error) {
-    throw toGitAdapterError(error)
-  }
-
-  if (response.data.errors) {
+  const response = await postJson<{ data?: T; errors?: unknown }>(
+    gitRepositoryOptions,
+    GITLAB_GRAPHQL_API_URL,
+    { query, variables },
+  )
+  if (response.errors) {
     throw new GitAdapterError(
       ErrorCode.INTERNAL_ERROR,
-      `GitLab request failed: ${JSON.stringify(response.data.errors)}`,
+      `GitLab request failed: ${JSON.stringify(response.errors)}`,
     )
   }
-  return response.data.data as T
+  return response.data as T
 }
 
 export async function postProjectRest<T>(
   gitRepositoryOptions: GitLabRepositoryOptions,
-  axiosInstance: AxiosInstance,
   path: string,
   body: Record<string, unknown>,
 ): Promise<T> {
-  try {
-    const response = await axiosInstance.post<T>(
-      `${GITLAB_REST_API_URL}/projects/${encodeURIComponent(gitRepositoryOptions.projectPath)}${path}`,
-      body,
-      {
-        headers: { authorization: `Bearer ${gitRepositoryOptions.token}` },
-      },
-    )
-    return response.data
-  } catch (error) {
-    throw toGitAdapterError(error)
-  }
+  return postJson<T>(
+    gitRepositoryOptions,
+    `${GITLAB_REST_API_URL}/projects/${encodeURIComponent(gitRepositoryOptions.projectPath)}${path}`,
+    body,
+  )
 }
 
-function toGitAdapterError(error: unknown): GitAdapterError {
-  if (error instanceof AxiosError) {
-    const status = error.response?.status
-    // GitLab usually returns the reason in `message`, and for some invalid parameters in `error`
-    const data = error.response?.data as
-      | { message?: unknown; error?: unknown }
-      | undefined
-    const gitLabMessage = data?.message ?? data?.error
-    return new GitAdapterError(
-      (status !== undefined && httpStatusErrorCodes[status]) ||
-        ErrorCode.INTERNAL_ERROR,
-      `GitLab request failed: ${error.message}` +
-        (gitLabMessage === undefined
-          ? ''
-          : `: ${JSON.stringify(gitLabMessage)}`),
+async function postJson<T>(
+  gitRepositoryOptions: GitLabRepositoryOptions,
+  url: string,
+  body: Record<string, unknown>,
+): Promise<T> {
+  let response: Response
+  try {
+    response = await fetch(url, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${gitRepositoryOptions.token}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify(body),
+    })
+  } catch (error) {
+    throw new GitAdapterError(
+      ErrorCode.INTERNAL_ERROR,
+      `GitLab request failed: ${(error as Error).message}`,
     )
   }
+
+  // error responses are not always JSON, e.g. from a proxy
+  const responseBody: unknown = await response.json().catch(() => undefined)
+  if (!response.ok) {
+    throw toGitAdapterError(response.status, responseBody)
+  }
+  return responseBody as T
+}
+
+function toGitAdapterError(status: number, body: unknown): GitAdapterError {
+  // GitLab usually returns the reason in `message`, and for some invalid parameters in `error`
+  const data = body as { message?: unknown; error?: unknown } | undefined
+  const gitLabMessage = data?.message ?? data?.error
   return new GitAdapterError(
-    ErrorCode.INTERNAL_ERROR,
-    `GitLab request failed: ${(error as Error).message}`,
+    httpStatusErrorCodes[status] ?? ErrorCode.INTERNAL_ERROR,
+    `GitLab request failed with status ${status}` +
+      (gitLabMessage === undefined ? '' : `: ${JSON.stringify(gitLabMessage)}`),
   )
 }
 

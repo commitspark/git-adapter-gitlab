@@ -1,4 +1,3 @@
-import { AxiosError, AxiosInstance, AxiosResponse } from 'axios'
 import { ErrorCode } from '@commitspark/git-adapter'
 import {
   createCommit,
@@ -15,40 +14,31 @@ describe('Entries', () => {
     token: 'test-token',
   }
 
-  let mockAxiosInstance: jest.Mocked<AxiosInstance>
+  let mockFetch: jest.SpiedFunction<typeof fetch>
+
+  const jsonResponse = (body: unknown, status = 200) =>
+    ({
+      ok: status >= 200 && status < 300,
+      status,
+      json: async () => body,
+    }) as Response
+
+  const postedBody = (callIndex: number) =>
+    JSON.parse(mockFetch.mock.calls[callIndex][1]?.body as string) as Record<
+      string,
+      unknown
+    >
 
   const treeResponse = (
     nodes: { path: string; sha: string; mode: string }[],
     endCursor: string | null = null,
   ) =>
-    ({
+    jsonResponse({
       data: {
-        data: {
-          project: {
-            repository: {
-              commit: { sha: 'abc123' },
-              tree: {
-                blobs: {
-                  nodes,
-                  pageInfo: { hasNextPage: endCursor !== null, endCursor },
-                },
-              },
-            },
-          },
-        },
-      },
-    }) as Partial<AxiosResponse> as AxiosResponse
-
-  const blobsResponse = (
-    nodes: { path: string; rawBlob: string }[],
-    endCursor: string | null = null,
-  ) =>
-    ({
-      data: {
-        data: {
-          project: {
-            repository: {
-              commit: { sha: 'abc123' },
+        project: {
+          repository: {
+            commit: { sha: 'abc123' },
+            tree: {
               blobs: {
                 nodes,
                 pageInfo: { hasNextPage: endCursor !== null, endCursor },
@@ -57,24 +47,40 @@ describe('Entries', () => {
           },
         },
       },
-    }) as Partial<AxiosResponse> as AxiosResponse
+    })
+
+  const blobsResponse = (
+    nodes: { path: string; rawBlob: string }[],
+    endCursor: string | null = null,
+  ) =>
+    jsonResponse({
+      data: {
+        project: {
+          repository: {
+            commit: { sha: 'abc123' },
+            blobs: {
+              nodes,
+              pageInfo: { hasNextPage: endCursor !== null, endCursor },
+            },
+          },
+        },
+      },
+    })
 
   const postedVariables = (callIndex: number) =>
-    (
-      mockAxiosInstance.post.mock.calls[callIndex][1] as {
-        variables: Record<string, unknown>
-      }
-    ).variables
+    postedBody(callIndex).variables as Record<string, unknown>
 
   beforeEach(() => {
-    mockAxiosInstance = {
-      post: jest.fn(),
-    } as unknown as jest.Mocked<AxiosInstance>
+    mockFetch = jest.spyOn(globalThis, 'fetch')
+  })
+
+  afterEach(() => {
+    mockFetch.mockRestore()
   })
 
   describe('getEntryHashes', () => {
     it('should list entry files in subfolders with their path as ID', async () => {
-      mockAxiosInstance.post.mockResolvedValue(
+      mockFetch.mockResolvedValue(
         treeResponse([
           { path: 'commitspark/entries/a.yaml', sha: 'sha-a', mode: '100644' },
           {
@@ -90,9 +96,7 @@ describe('Entries', () => {
         ]),
       )
 
-      await expect(
-        getEntryHashes(mockOptions, mockAxiosInstance, 'abc123'),
-      ).resolves.toEqual([
+      await expect(getEntryHashes(mockOptions, 'abc123')).resolves.toEqual([
         { id: 'a', hash: 'sha-a' },
         { id: 'blog/2024/b', hash: 'sha-b' },
       ])
@@ -101,13 +105,11 @@ describe('Entries', () => {
         path: 'commitspark/entries/',
         after: null,
       })
-      expect(
-        (mockAxiosInstance.post.mock.calls[0][1] as { query: string }).query,
-      ).toContain('recursive: true')
+      expect(postedBody(0).query).toContain('recursive: true')
     })
 
     it('should ignore hidden files and folders and symbolic links', async () => {
-      mockAxiosInstance.post.mockResolvedValue(
+      mockFetch.mockResolvedValue(
         treeResponse([
           { path: 'commitspark/entries/.a.yaml', sha: 'sha-a', mode: '100644' },
           { path: 'commitspark/entries/.yaml', sha: 'sha-e', mode: '100644' },
@@ -134,13 +136,13 @@ describe('Entries', () => {
         ]),
       )
 
-      await expect(
-        getEntryHashes(mockOptions, mockAxiosInstance, 'abc123'),
-      ).resolves.toEqual([{ id: 'folder/d', hash: 'sha-d' }])
+      await expect(getEntryHashes(mockOptions, 'abc123')).resolves.toEqual([
+        { id: 'folder/d', hash: 'sha-d' },
+      ])
     })
 
     it('should retrieve all pages of the tree', async () => {
-      mockAxiosInstance.post
+      mockFetch
         .mockResolvedValueOnce(
           treeResponse(
             [
@@ -163,20 +165,18 @@ describe('Entries', () => {
           ]),
         )
 
-      await expect(
-        getEntryHashes(mockOptions, mockAxiosInstance, 'abc123'),
-      ).resolves.toEqual([
+      await expect(getEntryHashes(mockOptions, 'abc123')).resolves.toEqual([
         { id: 'a', hash: 'sha-a' },
         { id: 'b', hash: 'sha-b' },
       ])
-      expect(mockAxiosInstance.post).toHaveBeenCalledTimes(2)
+      expect(mockFetch).toHaveBeenCalledTimes(2)
       expect(postedVariables(1)).toMatchObject({ after: 'cursor-1' })
     })
   })
 
   describe('getEntriesByIds', () => {
     it('should retrieve entries in subfolders', async () => {
-      mockAxiosInstance.post.mockResolvedValue(
+      mockFetch.mockResolvedValue(
         blobsResponse([
           {
             path: 'commitspark/entries/blog/a.yaml',
@@ -186,10 +186,7 @@ describe('Entries', () => {
       )
 
       await expect(
-        getEntriesByIds(mockOptions, mockAxiosInstance, 'abc123', [
-          'blog/a',
-          'missing',
-        ]),
+        getEntriesByIds(mockOptions, 'abc123', ['blog/a', 'missing']),
       ).resolves.toEqual([
         { id: 'blog/a', metadata: { type: 'A' }, data: { field: 'value' } },
       ])
@@ -203,38 +200,38 @@ describe('Entries', () => {
     })
 
     it('should request blobs in batches', async () => {
-      mockAxiosInstance.post.mockResolvedValue(blobsResponse([]))
+      mockFetch.mockResolvedValue(blobsResponse([]))
       const ids = Array.from({ length: 150 }, (_, index) => `id-${index}`)
 
-      await getEntriesByIds(mockOptions, mockAxiosInstance, 'abc123', ids)
+      await getEntriesByIds(mockOptions, 'abc123', ids)
 
-      expect(mockAxiosInstance.post).toHaveBeenCalledTimes(3)
+      expect(mockFetch).toHaveBeenCalledTimes(3)
       expect(postedVariables(0).paths).toHaveLength(50)
       expect(postedVariables(1).paths).toHaveLength(50)
       expect(postedVariables(2).paths).toHaveLength(50)
     })
 
     it('should not query GitLab when no entries are requested', async () => {
-      await expect(
-        getEntriesByIds(mockOptions, mockAxiosInstance, 'abc123', []),
-      ).resolves.toEqual([])
-      expect(mockAxiosInstance.post).not.toHaveBeenCalled()
+      await expect(getEntriesByIds(mockOptions, 'abc123', [])).resolves.toEqual(
+        [],
+      )
+      expect(mockFetch).not.toHaveBeenCalled()
     })
 
     it.each([['../schema/schema'], ['.hidden'], ['folder//a']])(
       'should reject invalid entry ID %s without querying GitLab',
       async (id) => {
         await expect(
-          getEntriesByIds(mockOptions, mockAxiosInstance, 'abc123', [id]),
+          getEntriesByIds(mockOptions, 'abc123', [id]),
         ).rejects.toMatchObject({ code: ErrorCode.BAD_REQUEST })
-        expect(mockAxiosInstance.post).not.toHaveBeenCalled()
+        expect(mockFetch).not.toHaveBeenCalled()
       },
     )
   })
 
   describe('getSchema', () => {
     it('should retrieve the schema file', async () => {
-      mockAxiosInstance.post.mockResolvedValue(
+      mockFetch.mockResolvedValue(
         blobsResponse([
           {
             path: 'commitspark/schema/schema.graphql',
@@ -243,57 +240,45 @@ describe('Entries', () => {
         ]),
       )
 
-      await expect(
-        getSchema(mockOptions, mockAxiosInstance, 'abc123'),
-      ).resolves.toBe('type A { id: ID! }')
+      await expect(getSchema(mockOptions, 'abc123')).resolves.toBe(
+        'type A { id: ID! }',
+      )
     })
   })
 
   const headResponse = (sha: string | null) =>
-    ({
+    jsonResponse({
       data: {
-        data: {
-          project: {
-            repository: { commit: sha === null ? null : { sha: sha } },
-          },
+        project: {
+          repository: { commit: sha === null ? null : { sha: sha } },
         },
       },
-    }) as Partial<AxiosResponse> as AxiosResponse
+    })
 
-  const commitResponse = (sha: string) =>
-    ({ data: { id: sha } }) as Partial<AxiosResponse> as AxiosResponse
+  const commitResponse = (sha: string) => jsonResponse({ id: sha }, 201)
 
-  const commitRejection = (status: number, message: unknown) => {
-    const error = new AxiosError(`Request failed with status code ${status}`)
-    error.response = {
-      status,
-      data: { message },
-    } as Partial<AxiosResponse> as AxiosResponse
-    return error
-  }
+  const commitRejection = (status: number, message: unknown) =>
+    jsonResponse({ message }, status)
 
-  const postedCommit = (callIndex: number) => {
-    const [url, body] = mockAxiosInstance.post.mock.calls[callIndex]
-    return { url, body: body as Record<string, unknown> }
-  }
+  const postedCommit = (callIndex: number) => ({
+    url: mockFetch.mock.calls[callIndex][0],
+    body: postedBody(callIndex),
+  })
 
   describe('getLatestCommitHash', () => {
     it('should return the commit the ref points to', async () => {
-      mockAxiosInstance.post.mockResolvedValue(headResponse('head123'))
+      mockFetch.mockResolvedValue(headResponse('head123'))
 
-      await expect(
-        getLatestCommitHash(mockOptions, mockAxiosInstance, 'main'),
-      ).resolves.toBe('head123')
-      const request = mockAxiosInstance.post.mock.calls[0][1] as {
-        query: string
-      }
-      expect(request.query).toContain('commit(ref: $ref)')
+      await expect(getLatestCommitHash(mockOptions, 'main')).resolves.toBe(
+        'head123',
+      )
+      expect(postedBody(0).query).toContain('commit(ref: $ref)')
       expect(postedVariables(0)).toMatchObject({ ref: 'main' })
     })
 
     it('should resolve a name used by both a branch and a tag to the branch', async () => {
-      mockAxiosInstance.post.mockResolvedValue({
-        data: {
+      mockFetch.mockResolvedValue(
+        jsonResponse({
           data: {
             project: {
               repository: {
@@ -302,12 +287,12 @@ describe('Entries', () => {
               },
             },
           },
-        },
-      } as Partial<AxiosResponse> as AxiosResponse)
+        }),
+      )
 
-      await expect(
-        getLatestCommitHash(mockOptions, mockAxiosInstance, 'same'),
-      ).resolves.toBe('branch-commit')
+      await expect(getLatestCommitHash(mockOptions, 'same')).resolves.toBe(
+        'branch-commit',
+      )
       expect(postedVariables(0)).toMatchObject({
         ref: 'same',
         branchRef: 'refs/heads/same',
@@ -315,10 +300,10 @@ describe('Entries', () => {
     })
 
     it('should throw GitAdapterError with NOT_FOUND when the ref does not exist', async () => {
-      mockAxiosInstance.post.mockResolvedValue(headResponse(null))
+      mockFetch.mockResolvedValue(headResponse(null))
 
       await expect(
-        getLatestCommitHash(mockOptions, mockAxiosInstance, 'missing'),
+        getLatestCommitHash(mockOptions, 'missing'),
       ).rejects.toMatchObject({ code: ErrorCode.NOT_FOUND })
     })
   })
@@ -355,14 +340,14 @@ describe('Entries', () => {
       ])
 
     it('should commit with actions based on the parent commit and guard changed files by the parent commit', async () => {
-      mockAxiosInstance.post
+      mockFetch
         .mockResolvedValueOnce(headResponse('parent123'))
         .mockResolvedValueOnce(parentTreeResponse())
         .mockResolvedValueOnce(commitResponse('new123'))
 
-      await expect(
-        createCommit(mockOptions, mockAxiosInstance, commitDraft),
-      ).resolves.toEqual({ commitHash: 'new123' })
+      await expect(createCommit(mockOptions, commitDraft)).resolves.toEqual({
+        commitHash: 'new123',
+      })
 
       // the head is resolved as branch, also if a tag has the same name
       expect(postedVariables(0)).toMatchObject({ ref: 'refs/heads/main' })
@@ -393,8 +378,12 @@ describe('Entries', () => {
           },
         ],
       })
-      expect(mockAxiosInstance.post.mock.calls[2][2]).toEqual({
-        headers: { authorization: 'Bearer test-token' },
+      expect(mockFetch.mock.calls[2][1]).toMatchObject({
+        method: 'POST',
+        headers: {
+          authorization: 'Bearer test-token',
+          'content-type': 'application/json',
+        },
       })
     })
 
@@ -404,12 +393,12 @@ describe('Entries', () => {
     ])(
       'should commit the message of a commit draft %s, separating the body with a blank line',
       async (_description, body, expectedMessage) => {
-        mockAxiosInstance.post
+        mockFetch
           .mockResolvedValueOnce(headResponse('parent123'))
           .mockResolvedValueOnce(parentTreeResponse())
           .mockResolvedValueOnce(commitResponse('new123'))
 
-        await createCommit(mockOptions, mockAxiosInstance, {
+        await createCommit(mockOptions, {
           ...commitDraft,
           body,
         })
@@ -421,12 +410,12 @@ describe('Entries', () => {
     )
 
     it('should update the schema file with the schema of a commit draft, guarded by the parent commit', async () => {
-      mockAxiosInstance.post
+      mockFetch
         .mockResolvedValueOnce(headResponse('parent123'))
         .mockResolvedValueOnce(parentTreeResponse())
         .mockResolvedValueOnce(commitResponse('new123'))
 
-      await createCommit(mockOptions, mockAxiosInstance, {
+      await createCommit(mockOptions, {
         ...commitDraft,
         entries: [],
         schema: 'type Query { a: String }',
@@ -445,12 +434,12 @@ describe('Entries', () => {
     })
 
     it('should set the author of a commit draft as author of the commit', async () => {
-      mockAxiosInstance.post
+      mockFetch
         .mockResolvedValueOnce(headResponse('parent123'))
         .mockResolvedValueOnce(parentTreeResponse())
         .mockResolvedValueOnce(commitResponse('new123'))
 
-      await createCommit(mockOptions, mockAxiosInstance, {
+      await createCommit(mockOptions, {
         ...commitDraft,
         body: 'Details',
         author: { name: 'Jane Doe', email: 'jane@example.com' },
@@ -464,19 +453,19 @@ describe('Entries', () => {
     })
 
     it('should throw GitAdapterError with CONFLICT without committing when the branch has moved', async () => {
-      mockAxiosInstance.post.mockResolvedValueOnce(headResponse('concurrent'))
+      mockFetch.mockResolvedValueOnce(headResponse('concurrent'))
 
       await expect(
-        createCommit(mockOptions, mockAxiosInstance, commitDraft),
+        createCommit(mockOptions, commitDraft),
       ).rejects.toMatchObject({ code: ErrorCode.CONFLICT })
-      expect(mockAxiosInstance.post).toHaveBeenCalledTimes(1)
+      expect(mockFetch).toHaveBeenCalledTimes(1)
     })
 
     it('should throw GitAdapterError with CONFLICT when GitLab rejects the commit and the branch has moved', async () => {
-      mockAxiosInstance.post
+      mockFetch
         .mockResolvedValueOnce(headResponse('parent123'))
         .mockResolvedValueOnce(parentTreeResponse())
-        .mockRejectedValueOnce(
+        .mockResolvedValueOnce(
           commitRejection(
             400,
             'The file has changed since you started editing it: commitspark/entries/existing.yaml',
@@ -485,21 +474,21 @@ describe('Entries', () => {
         .mockResolvedValueOnce(headResponse('concurrent'))
 
       await expect(
-        createCommit(mockOptions, mockAxiosInstance, commitDraft),
+        createCommit(mockOptions, commitDraft),
       ).rejects.toMatchObject({ code: ErrorCode.CONFLICT })
     })
 
     it('should throw GitAdapterError with BAD_REQUEST when GitLab rejects the commit and the branch has not moved', async () => {
-      mockAxiosInstance.post
+      mockFetch
         .mockResolvedValueOnce(headResponse('parent123'))
         .mockResolvedValueOnce(parentTreeResponse())
-        .mockRejectedValueOnce(
+        .mockResolvedValueOnce(
           commitRejection(400, 'You must provide a commit message'),
         )
         .mockResolvedValueOnce(headResponse('parent123'))
 
       await expect(
-        createCommit(mockOptions, mockAxiosInstance, commitDraft),
+        createCommit(mockOptions, commitDraft),
       ).rejects.toMatchObject({
         code: ErrorCode.BAD_REQUEST,
         message: expect.stringContaining('You must provide a commit message'),
@@ -507,16 +496,16 @@ describe('Entries', () => {
     })
 
     it('should throw the error of the rejected commit when checking the branch afterwards fails', async () => {
-      mockAxiosInstance.post
+      mockFetch
         .mockResolvedValueOnce(headResponse('parent123'))
         .mockResolvedValueOnce(parentTreeResponse())
-        .mockRejectedValueOnce(
+        .mockResolvedValueOnce(
           commitRejection(400, 'A file with this name already exists'),
         )
         .mockRejectedValueOnce(new Error('Network error'))
 
       await expect(
-        createCommit(mockOptions, mockAxiosInstance, commitDraft),
+        createCommit(mockOptions, commitDraft),
       ).rejects.toMatchObject({
         code: ErrorCode.BAD_REQUEST,
         message: expect.stringContaining(
@@ -526,19 +515,16 @@ describe('Entries', () => {
     })
 
     it('should include errors about invalid parameters returned by GitLab in the error message', async () => {
-      const rejection = new AxiosError('Request failed with status code 400')
-      rejection.response = {
-        status: 400,
-        data: { error: 'author_email is invalid' },
-      } as Partial<AxiosResponse> as AxiosResponse
-      mockAxiosInstance.post
+      mockFetch
         .mockResolvedValueOnce(headResponse('parent123'))
         .mockResolvedValueOnce(parentTreeResponse())
-        .mockRejectedValueOnce(rejection)
+        .mockResolvedValueOnce(
+          jsonResponse({ error: 'author_email is invalid' }, 400),
+        )
         .mockResolvedValueOnce(headResponse('parent123'))
 
       await expect(
-        createCommit(mockOptions, mockAxiosInstance, commitDraft),
+        createCommit(mockOptions, commitDraft),
       ).rejects.toMatchObject({
         code: ErrorCode.BAD_REQUEST,
         message: expect.stringContaining('author_email is invalid'),
@@ -546,28 +532,37 @@ describe('Entries', () => {
     })
 
     it.each([
-      ['a request without response', new AxiosError('timeout of 0ms exceeded')],
-      ['a server error', commitRejection(500, '500 Internal Server Error')],
-      ['a forbidden request', commitRejection(403, '403 Forbidden')],
+      [
+        'a request without response',
+        () => Promise.reject(new TypeError('fetch failed')),
+      ],
+      [
+        'a server error',
+        async () => commitRejection(500, '500 Internal Server Error'),
+      ],
+      [
+        'a forbidden request',
+        async () => commitRejection(403, '403 Forbidden'),
+      ],
     ])(
       'should throw the error unchanged without checking the branch for %s, as the commit may have been created',
-      async (_description, rejection) => {
-        mockAxiosInstance.post
+      async (_description, commitOutcome) => {
+        mockFetch
           .mockResolvedValueOnce(headResponse('parent123'))
           .mockResolvedValueOnce(parentTreeResponse())
-          .mockRejectedValueOnce(rejection)
+          .mockImplementationOnce(commitOutcome)
           .mockResolvedValueOnce(headResponse('own-new-commit'))
 
         await expect(
-          createCommit(mockOptions, mockAxiosInstance, commitDraft),
+          createCommit(mockOptions, commitDraft),
         ).rejects.not.toMatchObject({ code: ErrorCode.CONFLICT })
-        expect(mockAxiosInstance.post).toHaveBeenCalledTimes(3)
+        expect(mockFetch).toHaveBeenCalledTimes(3)
       },
     )
 
     it('should reject invalid entry IDs without calling GitLab', async () => {
       await expect(
-        createCommit(mockOptions, mockAxiosInstance, {
+        createCommit(mockOptions, {
           ref: 'main',
           parentSha: 'abc123',
           message: 'test',
@@ -581,18 +576,16 @@ describe('Entries', () => {
           ],
         }),
       ).rejects.toMatchObject({ code: ErrorCode.BAD_REQUEST })
-      expect(mockAxiosInstance.post).not.toHaveBeenCalled()
+      expect(mockFetch).not.toHaveBeenCalled()
     })
   })
 
   describe('error reporting', () => {
     const repositoryResponse = (repository: unknown) =>
-      ({
-        data: { data: { project: { repository } } },
-      }) as Partial<AxiosResponse> as AxiosResponse
+      jsonResponse({ data: { project: { repository } } })
 
     it('should report an unknown commit as not found when listing entries', async () => {
-      mockAxiosInstance.post.mockResolvedValue(
+      mockFetch.mockResolvedValue(
         repositoryResponse({
           commit: null,
           tree: {
@@ -604,31 +597,26 @@ describe('Entries', () => {
         }),
       )
 
-      await expect(
-        getEntryHashes(mockOptions, mockAxiosInstance, 'abc123'),
-      ).rejects.toMatchObject({ code: ErrorCode.NOT_FOUND })
+      await expect(getEntryHashes(mockOptions, 'abc123')).rejects.toMatchObject(
+        { code: ErrorCode.NOT_FOUND },
+      )
     })
 
     it('should list no entries if the entry folder does not exist', async () => {
-      mockAxiosInstance.post.mockResolvedValue(
+      mockFetch.mockResolvedValue(
         repositoryResponse({ commit: { sha: 'abc123' }, tree: null }),
       )
 
-      await expect(
-        getEntryHashes(mockOptions, mockAxiosInstance, 'abc123'),
-      ).resolves.toEqual([])
+      await expect(getEntryHashes(mockOptions, 'abc123')).resolves.toEqual([])
     })
 
     it.each([
-      [
-        'getEntriesByIds',
-        () => getEntriesByIds(mockOptions, mockAxiosInstance, 'abc123', ['a']),
-      ],
-      ['getSchema', () => getSchema(mockOptions, mockAxiosInstance, 'abc123')],
+      ['getEntriesByIds', () => getEntriesByIds(mockOptions, 'abc123', ['a'])],
+      ['getSchema', () => getSchema(mockOptions, 'abc123')],
     ])(
       'should report an unknown commit as not found in %s',
       async (_name, call) => {
-        mockAxiosInstance.post.mockResolvedValue(
+        mockFetch.mockResolvedValue(
           repositoryResponse({
             commit: null,
             blobs: {
@@ -647,29 +635,27 @@ describe('Entries', () => {
     )
 
     it('should report a missing schema file as invalid repository data', async () => {
-      mockAxiosInstance.post.mockResolvedValue(blobsResponse([]))
+      mockFetch.mockResolvedValue(blobsResponse([]))
 
-      await expect(
-        getSchema(mockOptions, mockAxiosInstance, 'abc123'),
-      ).rejects.toMatchObject({ code: ErrorCode.BAD_REPOSITORY_DATA })
+      await expect(getSchema(mockOptions, 'abc123')).rejects.toMatchObject({
+        code: ErrorCode.BAD_REPOSITORY_DATA,
+      })
     })
 
     it.each([
-      ['a missing project', { data: { data: { project: null } } }],
+      ['a missing project', { data: { project: null } }],
       [
         'a repository that cannot be read',
-        { data: { data: { project: { repository: null } } } },
+        { data: { project: { repository: null } } },
       ],
     ])('should report %s as not found', async (_description, response) => {
-      mockAxiosInstance.post.mockResolvedValue(
-        response as Partial<AxiosResponse> as AxiosResponse,
-      )
+      mockFetch.mockResolvedValue(jsonResponse(response))
 
+      await expect(getEntryHashes(mockOptions, 'abc123')).rejects.toMatchObject(
+        { code: ErrorCode.NOT_FOUND },
+      )
       await expect(
-        getEntryHashes(mockOptions, mockAxiosInstance, 'abc123'),
-      ).rejects.toMatchObject({ code: ErrorCode.NOT_FOUND })
-      await expect(
-        getLatestCommitHash(mockOptions, mockAxiosInstance, 'main'),
+        getLatestCommitHash(mockOptions, 'main'),
       ).rejects.toMatchObject({ code: ErrorCode.NOT_FOUND })
     })
 
@@ -681,28 +667,39 @@ describe('Entries', () => {
     ])(
       'should report a request failing with status %s with code %s',
       async (status, code) => {
-        const axiosError = new AxiosError(`Status ${status}`)
-        axiosError.response = {
-          status,
-        } as Partial<AxiosResponse> as AxiosResponse
-        mockAxiosInstance.post.mockRejectedValue(axiosError)
+        mockFetch.mockResolvedValue(jsonResponse(undefined, status))
 
         await expect(
-          getEntriesByIds(mockOptions, mockAxiosInstance, 'abc123', ['a']),
+          getEntriesByIds(mockOptions, 'abc123', ['a']),
         ).rejects.toMatchObject({ code })
       },
     )
 
+    it('should report a failed request with a response that is not JSON', async () => {
+      mockFetch.mockResolvedValue({
+        ok: false,
+        status: 502,
+        json: () => Promise.reject(new SyntaxError('Unexpected token <')),
+      } as Response)
+
+      await expect(
+        getEntriesByIds(mockOptions, 'abc123', ['a']),
+      ).rejects.toMatchObject({
+        code: ErrorCode.INTERNAL_ERROR,
+        message: 'GitLab request failed with status 502',
+      })
+    })
+
     // the parsing of entry files is covered by the unit tests of parseEntry()
     it('should report an unreadable entry file as invalid repository data', async () => {
-      mockAxiosInstance.post.mockResolvedValue(
+      mockFetch.mockResolvedValue(
         blobsResponse([
           { path: 'commitspark/entries/a.yaml', rawBlob: 'a: [\n' },
         ]),
       )
 
       await expect(
-        getEntriesByIds(mockOptions, mockAxiosInstance, 'abc123', ['a']),
+        getEntriesByIds(mockOptions, 'abc123', ['a']),
       ).rejects.toMatchObject({ code: ErrorCode.BAD_REPOSITORY_DATA })
     })
   })

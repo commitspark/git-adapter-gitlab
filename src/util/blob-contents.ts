@@ -1,4 +1,3 @@
-import { AxiosInstance } from 'axios'
 import { GitLabRepositoryOptions } from '../index.ts'
 import { createBlobContentQuery } from './graphql-query-factory.ts'
 import {
@@ -16,7 +15,6 @@ const BLOB_PATHS_BATCH_SIZE = 50
 
 export async function getBlobContents(
   gitRepositoryOptions: GitLabRepositoryOptions,
-  axiosInstance: AxiosInstance,
   commitHash: string,
   paths: string[],
 ): Promise<{ path: string; rawBlob: string }[]> {
@@ -34,7 +32,7 @@ export async function getBlobContents(
                 commit: { sha: string } | null
                 blobs: Connection<{ path: string; rawBlob: string }>
               }>
-            >(gitRepositoryOptions, axiosInstance, queryContent, {
+            >(gitRepositoryOptions, queryContent, {
               projectFullPath: gitRepositoryOptions.projectPath,
               ref: commitHash,
               paths: batchPaths,
