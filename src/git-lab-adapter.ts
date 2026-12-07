@@ -16,7 +16,6 @@ import {
   CommitAction,
   convertEntriesToActions,
 } from './util/entries-to-actions-converter.ts'
-import { AxiosInstance } from 'axios'
 import { GitLabRepositoryOptions } from './index.ts'
 import {
   getEntryIdFromPath,
@@ -43,7 +42,6 @@ const SYMBOLIC_LINK_MODE = '120000'
 
 export async function getEntryHashes(
   gitRepositoryOptions: GitLabRepositoryOptions,
-  axiosInstance: AxiosInstance,
   commitHash: string,
 ): Promise<EntryHash[]> {
   const pathEntryFolder = getPathEntryFolder(gitRepositoryOptions)
@@ -63,7 +61,7 @@ export async function getEntryHashes(
             blobs: Connection<{ path: string; sha: string; mode: string }>
           } | null
         }>
-      >(gitRepositoryOptions, axiosInstance, queryBlobs, {
+      >(gitRepositoryOptions, queryBlobs, {
         projectFullPath: gitRepositoryOptions.projectPath,
         ref: commitHash,
         path: pathEntryFolder,
@@ -91,7 +89,6 @@ export async function getEntryHashes(
 
 export async function getEntriesByIds(
   gitRepositoryOptions: GitLabRepositoryOptions,
-  axiosInstance: AxiosInstance,
   commitHash: string,
   ids: string[],
 ): Promise<Entry[]> {
@@ -102,7 +99,6 @@ export async function getEntriesByIds(
 
   const blobs = await getBlobContents(
     gitRepositoryOptions,
-    axiosInstance,
     commitHash,
     ids.map((id) => getPathEntry(gitRepositoryOptions, id)),
   )
@@ -117,18 +113,14 @@ export async function getEntriesByIds(
 
 export async function getSchema(
   gitRepositoryOptions: GitLabRepositoryOptions,
-  axiosInstance: AxiosInstance,
   commitHash: string,
 ): Promise<string> {
   const projectPath = gitRepositoryOptions.projectPath
   const schemaFilePath = getPathSchema(gitRepositoryOptions)
 
-  const blobs = await getBlobContents(
-    gitRepositoryOptions,
-    axiosInstance,
-    commitHash,
-    [schemaFilePath],
-  )
+  const blobs = await getBlobContents(gitRepositoryOptions, commitHash, [
+    schemaFilePath,
+  ])
 
   // an unknown commit is reported as not found by getBlobContents()
   if (blobs.length === 0) {
@@ -143,7 +135,6 @@ export async function getSchema(
 
 export async function getLatestCommitHash(
   gitRepositoryOptions: GitLabRepositoryOptions,
-  axiosInstance: AxiosInstance,
   ref: string,
 ): Promise<string> {
   const repository = getRepository(
@@ -153,7 +144,7 @@ export async function getLatestCommitHash(
         branch: { sha: string } | null
         commit: { sha: string } | null
       }>
-    >(gitRepositoryOptions, axiosInstance, createLatestCommitQuery(), {
+    >(gitRepositoryOptions, createLatestCommitQuery(), {
       projectFullPath: gitRepositoryOptions.projectPath,
       ref: ref,
       branchRef: `refs/heads/${ref}`,
@@ -187,21 +178,15 @@ export async function getLatestCommitHash(
  */
 export async function createCommit(
   gitRepositoryOptions: GitLabRepositoryOptions,
-  axiosInstance: AxiosInstance,
   commitDraft: CommitDraft,
 ): Promise<Commit> {
   commitDraft.entries.forEach((entryDraft) => validateEntryId(entryDraft.id))
   const pathEntryFolder = getPathEntryFolder(gitRepositoryOptions)
 
-  await assertBranchHasNotMoved(
-    gitRepositoryOptions,
-    axiosInstance,
-    commitDraft,
-  )
+  await assertBranchHasNotMoved(gitRepositoryOptions, commitDraft)
 
   const parentEntryHashes = await getEntryHashes(
     gitRepositoryOptions,
-    axiosInstance,
     commitDraft.parentSha,
   )
   const existingIdMap = new Map<string, boolean>()
@@ -229,7 +214,6 @@ export async function createCommit(
   try {
     commit = await postProjectRest<{ id: string }>(
       gitRepositoryOptions,
-      axiosInstance,
       '/repository/commits',
       {
         branch: commitDraft.ref, // if `ref` is a hash and not a branch, commits are rejected by GitLab
@@ -256,7 +240,6 @@ export async function createCommit(
     ) {
       await assertBranchHasNotMovedAfterRejection(
         gitRepositoryOptions,
-        axiosInstance,
         commitDraft,
         error,
       )
@@ -270,16 +253,11 @@ export async function createCommit(
 // errors of the check are ignored, so that the rejection of the commit is reported
 async function assertBranchHasNotMovedAfterRejection(
   gitRepositoryOptions: GitLabRepositoryOptions,
-  axiosInstance: AxiosInstance,
   commitDraft: CommitDraft,
   rejection: GitAdapterError,
 ): Promise<void> {
   try {
-    await assertBranchHasNotMoved(
-      gitRepositoryOptions,
-      axiosInstance,
-      commitDraft,
-    )
+    await assertBranchHasNotMoved(gitRepositoryOptions, commitDraft)
   } catch (error) {
     if (error instanceof GitAdapterError && error.code === ErrorCode.CONFLICT) {
       throw new GitAdapterError(
@@ -292,13 +270,11 @@ async function assertBranchHasNotMovedAfterRejection(
 
 async function assertBranchHasNotMoved(
   gitRepositoryOptions: GitLabRepositoryOptions,
-  axiosInstance: AxiosInstance,
   commitDraft: CommitDraft,
 ): Promise<void> {
   // the fully qualified name resolves the branch even if a tag has the same name, as GitLab resolves the tag otherwise
   const headCommitHash = await getLatestCommitHash(
     gitRepositoryOptions,
-    axiosInstance,
     `refs/heads/${commitDraft.ref}`,
   )
   if (headCommitHash !== commitDraft.parentSha) {
